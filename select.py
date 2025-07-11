@@ -5,6 +5,8 @@ import logging
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 
+from .const import DOMAIN
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -31,9 +33,21 @@ class SonyHdmiOutputSelect(SelectEntity):
         return self._options
 
     async def async_added_to_hass(self):
-        """Update current HDMI output on the receiver."""
+        """Register callbacks for state updates and get initial states."""
+        # Register a callback for notifications specific to this entity
+        self._controller.register_notification_callback(self._handle_controller_notification)
         await self.async_update()
+    
+    async def _handle_controller_notification(self, message):
+        """Handle notifications from the Sony receiver for this select entity."""
+        feature = message.get("feature")
+        value = message.get("value")
 
+        if feature == "hdmi.out":
+            self._hdmi_output = value
+            self.async_write_ha_state()
+            _LOGGER.debug("HDMI output updated by notification: %s", self._hdmi_output)
+            
     async def async_update(self) -> None:
         """Fetch current HDMI output from the receiver."""
         try:
@@ -54,3 +68,8 @@ class SonyHdmiOutputSelect(SelectEntity):
             _LOGGER.debug("HDMI output set to: %s", option)
         except Exception as e:
             _LOGGER.error("Failed to set HDMI output: %s", e)
+            
+async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> None:
+    """Set up Sony CISIP2 select entity based on a config entry."""
+    controller = hass.data[DOMAIN]["controller"]
+    async_add_entities([SonyHdmiOutputSelect(hass, controller)])
