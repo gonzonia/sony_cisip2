@@ -19,10 +19,10 @@ CONNECTION_CHECK_INTERVAL = 60
 PLATFORMS = ["media_player", "select"]
 
 MODEL_MAP = {
-    "Z10": "STR-AZ1000ES",
-    "Z11": "STR-ZA1100ES",
-    "Z21": "STR-ZA2100ES",
-    "Z31": "STR-ZA3100ES",
+    "STR-AZ1000ES": "Z10",
+    "STR-ZA1100ES": "Z11",
+    "STR-ZA2100ES": "Z21",
+    "STR-ZA3100ES": "Z31",
 }
 
 # Configuration schema for the 'configuration.yaml' entry
