@@ -1,6 +1,6 @@
 """Sony CISIP2 Config Flow."""
 
-from python_sonycisip2 import SonyCISIP2
+from .python_sonycisip2.python_sonycisip2 import SonyCISIP2
 import voluptuous as vol
 
 from homeassistant import config_entries
