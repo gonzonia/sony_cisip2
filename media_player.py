@@ -12,7 +12,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util.unit_conversion import VolumeConverter as volume_util
 
 from .const import DOMAIN
-from .select import SonyHdmiOutputSelect
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 
-from python_sonycisip2 import SonyCISIP2
+from .python_sonycisip2.python_sonycisip2 import SonyCISIP2
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
@@ -238,7 +238,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Forward the setup to the media_player platform, passing the device info
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    entry.async_on_unload(lambda: hass.async_create_task(controller.close()))
 
     return True
 
