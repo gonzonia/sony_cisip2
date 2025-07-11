@@ -89,7 +89,8 @@ class SonyCISIP2:
                     if not data:
                         _LOGGER.warning("No data received; connection may be closed")
                         break
-
+                    
+                    _LOGGER.debug("Raw data received: %s", data)
                     message = json.loads(data.decode("utf-8"))
                     if message["type"] == NOTIFY:
                         await self.handle_notification(message)

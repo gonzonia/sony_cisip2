@@ -3,7 +3,7 @@
 import asyncio
 import logging
 
-from .python_sonycisip2.python_sonycisip2 import SonyCISIP2
+from .python_sonycisip2 import SonyCISIP2
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
