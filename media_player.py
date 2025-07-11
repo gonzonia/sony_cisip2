@@ -18,6 +18,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ZONES = ["main", "zone2", "zone3"]
 
+
 SUPPORTED_FEATURES = (
     MediaPlayerEntityFeature.TURN_ON
     | MediaPlayerEntityFeature.TURN_OFF
@@ -247,7 +248,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         feature = message.get("feature")
         value = message.get("value")
         zone_prefix = f"{self._zone}." if self._zone != "main" else "main."
-
+        
         _LOGGER.debug(
             "Processing notification for %s with feature %s: %s",
             self._zone,
@@ -429,16 +430,6 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         return SUPPORTED_FEATURES
 
     @property
-    def hdmi_output(self) -> str | None:
-        """Return the current HDMI output setting."""
-        return self._hdmi_out
-
-    @property
-    def hdmi_output_list(self) -> list[str]:
-        """Return available HDMI output options."""
-        return ["A", "B", "AB", "OFF"]
-
-    @property
     def extra_state_attributes(self):
         return {
             "zone": self._zone,
@@ -448,17 +439,6 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             "mute": self._mute,
             "hdmi_out": self._hdmi_out,
         }
-
-    async def async_select_hdmi_output(self, output: str) -> None:
-        """Set the HDMI output (A, B, AB, OFF)."""
-        valid_outputs = ["A", "B", "AB", "OFF"]
-        if output not in valid_outputs:
-            _LOGGER.error("Invalid HDMI output selection: %s", output)
-            return
-        await self._controller.set_feature("hdmi.out", output)
-        self._hdmi_out = output
-        self.async_write_ha_state()
-
 
 async def async_setup_platform(
     hass: HomeAssistant, config, async_add_entities, discovery_info=None
@@ -480,10 +460,6 @@ async def async_setup_platform(
         )
         entities.append(player)
 
-    # Add the HDMI output select entity
-    hdmi_select = SonyHdmiOutputSelect(hass, controller)
-    entities.append(hdmi_select)
-
     async_add_entities(entities)
 
 
@@ -502,9 +478,5 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> N
             hass, controller, mac_address, zone, sony_hwversion, sony_swversion
         )
         entities.append(player)
-
-    # Add the HDMI output select entity
-    hdmi_select = SonyHdmiOutputSelect(hass, controller)
-    entities.append(hdmi_select)
 
     async_add_entities(entities)

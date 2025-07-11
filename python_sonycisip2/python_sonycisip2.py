@@ -61,20 +61,12 @@ class SonyCISIP2:
             return False
 
         return True
-
-    async def is_connected(self):
-        """Check if the connection to the Sony receiver is still active. Returns True if connected, False otherwise."""
-        if not self.writer or not self.reader:
-            return False
-        try:
-            # Attempt a simple command to check the connection
-            await self.get_feature("main.power")
-            response = await self.receive_message()
-            return response is not None
-        except Exception as e:
-            _LOGGER.error("Connection check failed: %s", e)
-            return False
-
+    
+    @property
+    def is_connected(self) -> bool:
+        """Check if the connection to the Sony receiver is still active."""
+        return self.writer is not None and not self.writer.is_closing() and self.reader is not None
+        
     async def send_message(self, message_type, feature, value=None):
         """Send a message to the Sony receiver.Constructs a JSON message based on the type, feature, and value provided."""
         message = {"type": message_type, "feature": feature}
@@ -178,15 +170,6 @@ class SonyCISIP2:
             self.writer.close()
             await self.writer.wait_closed()
             _LOGGER.info("Socket connection closed")
-
-
-async def async_unload_entry(hass, entry):
-    """Unload."""
-    controller = hass.data[DOMAIN]["controller"]
-    await controller.close()
-    # Perform other unload tasks as needed
-    return True
-
 
 # Additional utility function remains the same (future use)
 def replace_command_placeholders(command_str):

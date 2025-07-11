@@ -16,6 +16,7 @@ from .const import DEFAULT_PORT, DOMAIN
 
 # Define a connection check interval (in seconds)
 CONNECTION_CHECK_INTERVAL = 60
+PLATFORMS = ["media_player", "select"]
 
 MODEL_MAP = {
     "Z10": "STR-AZ1000ES",
@@ -235,34 +236,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     # Forward the setup to the media_player platform, passing the device info
-    await hass.config_entries.async_forward_entry_setups(entry, {"media_player","select"})
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     entry.async_on_unload(lambda: hass.async_create_task(controller.close()))
 
     return True
 
-
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Sony CISIP2 config entry."""
-    # Cancel the connection monitoring task
+    # Retrieve the controller instance
+    controller = hass.data[DOMAIN].get("controller")
+
+    # Cancel the connection monitoring task if it exists
     if "connection_monitor" in hass.data[DOMAIN]:
         hass.data[DOMAIN]["connection_monitor"].cancel()
+        try:
+            # Await the task to ensure it finishes cancelling before proceeding
+            await hass.data[DOMAIN]["connection_monitor"]
+        except asyncio.CancelledError:
+            _LOGGER.debug("Connection monitor task was cancelled during unload.")
         hass.data[DOMAIN].pop("connection_monitor")
-    # Add other data keys to remove if any
-    # Remove the controller and other related data
+
+    # Ensure the controller's close method is called to clean up its listen_task
+    if controller:
+        await controller.close()
+        _LOGGER.debug("SonyCISIP2 controller closed during unload.") # Add this debug log
+
+    # Forward the unload to all registered platforms
+    # Use PLATFORMS for a cleaner unload of all associated entities
+    unload_successful = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+    # Clean up other data stored in hass.data for this domain
     domain_data = hass.data[DOMAIN]
     domain_data.pop("controller", None)
     domain_data.pop("mac_address", None)
     domain_data.pop("sony_hwversion", None)
     domain_data.pop("sony_swversion", None)
 
-    # Forward the unload to the media_player platform
-    unload_successful = await hass.config_entries.async_forward_entry_unload(
-        entry, "media_player"
-    )
-
-    # Clean up domain data if unload successful
-    if unload_successful:
-        hass.data.pop(DOMAIN, None)
+    # You might want to remove the entire domain entry if it's empty, e.g.:
+    if not domain_data:
+        hass.data.pop(DOMAIN)
 
     return unload_successful
