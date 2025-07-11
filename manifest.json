@@ -1,7 +1,7 @@
 {
   "domain": "sony_cisip2",
   "name": "Sony CISIP2",
-  "codeowners": ["@Zimmra"],
+  "codeowners": ["@gonzonia"],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/gonzonia/sony_cisip2",
