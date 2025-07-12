@@ -48,232 +48,195 @@ def initialize_hass_data(hass, domain):
         hass.data[domain] = {}
 
 
+# In __init__.py, modify the try_connect function:
+
 async def try_connect(controller, max_retries=3, delay=1):
-    """Attempt to connect with retries and exponential backoff."""
-    for attempt in range(1, max_retries + 1):
+    """Attempt to connect to the Sony CISIP2 receiver and retrieve initial features."""
+    for i in range(max_retries):
         try:
-            if await controller.connect():
-                return True
-        except Exception as e:
-            _LOGGER.error("Attempt failed: %s", e)
-        if attempt < max_retries:
-            await asyncio.sleep(delay)
-            delay *= 2  # Exponential backoff
-    return False
+            _LOGGER.debug("Attempting to connect to Sony CISIP2 controller.")
+            # This connect method now handles cancelling previous listen_task
+            await controller.connect()
 
-
-async def check_connection_and_reconnect(controller):
-    """Check the connection and attempt to reconnect if necessary."""
-    while True:
-        if not controller.is_connected:
-            _LOGGER.warning("Connection lost. Attempting to reconnect")
-            if await try_connect(controller):
-                _LOGGER.info("Reconnected to Sony CISIP2")
+            # Ensure the read_loop is running AFTER a successful connection
+            # The 'listen_task' might have been cancelled by controller.connect()
+            # if it was running on an old connection.
+            if controller.listen_task is None or controller.listen_task.done():
+                controller.listen_task = controller.loop.create_task(controller._read_loop())
+                _LOGGER.info("Started listening for incoming messages task (after connect).")
             else:
-                _LOGGER.error("Reconnection failed")
-        await asyncio.sleep(CONNECTION_CHECK_INTERVAL)
+                _LOGGER.debug("Listener task already running and healthy.")
 
-
-async def try_get_mac_address(controller, max_retries=3, delay=1):
-    """Attempt to get the MAC address with retries and exponential backoff."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            if not controller.is_connected:
-                _LOGGER.warning(
-                    "Connection lost. Attempting to reconnect to get mac address"
-                )
-                if await try_connect(controller):
-                    _LOGGER.info("Reconnected to Sony CISIP2")
-                    mac_address = await controller.get_feature("network.macaddress")
-                    if mac_address:
-                        return mac_address
-            else:
-                mac_address = await controller.get_feature("network.macaddress")
-                if mac_address:
-                    return mac_address
-        except asyncio.CancelledError:
-            _LOGGER.error(
-                "Operation cancelled during attempt %s to get MAC address. Retrying ",
-                attempt,
+            # Request initial features
+            mac_address = await asyncio.wait_for(
+                controller.get_feature("network.macaddress"), timeout=10.0
             )
-            if attempt < max_retries:
-                await asyncio.sleep(delay)
-                delay *= 2  # Exponential backoff
-        except Exception as e:
-            _LOGGER.error("Attempt to get MAC address failed: %s", e)
-        if attempt < max_retries:
-            await asyncio.sleep(delay)
-            delay *= 2  # Exponential backoff
-    return None
-
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the Sony CISIP2 component from configuration.yaml."""
-    # Initialize hass.data[DOMAIN] and receiver_count
-    initialize_hass_data(hass, DOMAIN)
-
-    if DOMAIN not in config:
-        return True  # Component not set up in configuration.yaml, proceed with UI setup
-
-    conf = config[DOMAIN]
-    host = conf["host"]
-    port = conf.get("port", DEFAULT_PORT)
-
-    # Initialize the Sony CISIP2 controller
-    controller = SonyCISIP2(host, port)
-    if not await try_connect(controller):
-        _LOGGER.error("Unable to connect to Sony CISIP2 after retries")
-        return True  # Allow Home Assistant to continue starting
-
-    # Fetch the MAC address as a unique identifier
-    mac_address = await try_get_mac_address(controller)
-    if not mac_address:
-        # Try to find MAC address from device_tracker entities
-        for state in hass.states.async_all("device_tracker"):
-            if state.attributes.get("ip") == host:
-                mac_address = state.attributes.get("mac_address")
-                if mac_address:
-                    break
-
-        if not mac_address:
-            _LOGGER.error(
-                "Unable to retrieve MAC address after retries and device_tracker lookup"
+            sony_hwversion = await asyncio.wait_for(
+                controller.get_feature("system.modeltype"), timeout=10.0
             )
-            mac_address = None
+            sony_swversion = await asyncio.wait_for(
+                controller.get_feature("system.version"), timeout=10.0
+            )
+        
+            controller.mac_address = mac_address
+            controller.sony_hwversion = MODEL_MAP.get(sony_hwversion, "STR-ZAxx00ES")
+            controller.sony_swversion = sony_swversion
+
+            _LOGGER.debug("Connection successful. MAC: %s", mac_address)
             return True
-    sony_hwversion = await controller.get_feature("system.modeltype")
-    sony_swversion = await controller.get_feature("system.version")
-    sony_hwversion = MODEL_MAP.get(sony_hwversion, "STR-ZAxx00ES")
 
-    # Store the MAC address and the controller instance for use by the platform
-    hass.data[DOMAIN]["controller"] = controller
-    hass.data[DOMAIN]["mac_address"] = mac_address
-    hass.data[DOMAIN]["sony_hwversion"] = sony_hwversion
-    hass.data[DOMAIN]["sony_swversion"] = sony_swversion
-    hass.data[DOMAIN]["connection_monitor"] = hass.loop.create_task(
-        check_connection_and_reconnect(controller, hass)
-    )
-
-    # Define discovery_info with desired parameters
-    discovery_info = {"host": host, "port": port, "platform_name": "Sony CISIP2"}
-
-    # If set up via `configuration.yaml`, forward to platform setup with discovery_info
-    hass.async_create_task(
-        hass.helpers.discovery.async_load_platform(
-            "media_player", DOMAIN, discovery_info, config
-        )
-    )
-    return True
+        except ConnectionError as e:
+            _LOGGER.warning(
+                "Connection failed on attempt %d: %s", i + 1, e
+            )
+            if i < max_retries - 1:
+                await asyncio.sleep(delay)  # Wait before retrying
+            else:
+                _LOGGER.error("Unable to connect to Sony CISIP2 after retries")
+                return False
+        except asyncio.TimeoutError:
+            _LOGGER.warning(
+                "Timeout waiting for response on attempt %d", i + 1
+            )
+            if i < max_retries - 1:
+                await asyncio.sleep(delay)
+            else:
+                _LOGGER.error("Timeout waiting for response after retries")
+                return False
+        except Exception as e:
+            _LOGGER.error(
+                "An unexpected error occurred during connection attempt %d: %s",
+                i + 1,
+                e,
+            )
+            return False
+    return False
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Sony CISIP2 from a config entry."""
-    # Initialize hass.data[DOMAIN]
+    _LOGGER.debug("Setting up Sony CISIP2 integration from config entry.")
+
     initialize_hass_data(hass, DOMAIN)
 
-    controller = SonyCISIP2(entry.data["host"], entry.data.get("port", DEFAULT_PORT))
-    await controller.connect()
+    host = entry.data["host"]
+    port = entry.data["port"]
 
-    if not await try_connect(controller):
-        _LOGGER.error("Unable to connect to Sony CISIP2 after retries")
-        return True  # Allow Home Assistant to continue starting
-
-    # Retrieve the MAC address to use as a unique identifier
-    mac_address = await try_get_mac_address(controller)
-    if not mac_address:
-        # Try to find MAC address from device_tracker entities
-        for entity_id, state in hass.states.async_all("device_tracker"):
-            if state.attributes.get("ip") == entry.data["host"]:
-                mac_address = state.attributes.get("mac_address")
-                if mac_address:
-                    break
-
-        if not mac_address:
-            _LOGGER.error(
-                "Unable to retrieve MAC address after retries and device_tracker lookup"
-            )
-            return True
-
-    # Access the device registry directly without await
-    device_registry = dr.async_get(hass)
-    # Create a unique device name by getting the MAC address
-    mac_for_id = mac_address.replace(":", "").lower() if mac_address else None
-    unique_name = (
-        f"Sony Receiver {mac_for_id}" if mac_for_id else "Sony Receiver MISSING MAC"
-    )
-    entered_name = entry.data.get("name", "Sony ES AVR")
-    sony_hwversion = await controller.get_feature("system.modeltype")
-    sony_swversion = await controller.get_feature("system.version")
-    sony_hwversion = MODEL_MAP.get(sony_hwversion, "STR-ZAxx00ES")
-    # Create a device in Home Assistant for this Sony CISIP2 platform using the MAC address
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, mac_for_id)}
-        if mac_for_id
-        else {
-            (DOMAIN, entry.data["host"])
-        },  # Use MAC address as a unique identifier, with host fallback
-        name=entered_name if entered_name else unique_name,
-        manufacturer="Sony",
-        model=sony_hwversion,
-        sw_version=sony_swversion,
-        # via_device=(DOMAIN, device.id) if 'device' in hass.data[DOMAIN] else None
-    )
-
-    # Increment and store the receiver count in hass.data
-    # hass.data[DOMAIN]['receiver_count'] = receiver_count
-
-    # Store the controller, device, and MAC address in hass.data
-    hass.data.setdefault(DOMAIN, {})
-
+    controller = SonyCISIP2(host, port, hass.loop)
     hass.data[DOMAIN]["controller"] = controller
-    hass.data[DOMAIN]["device"] = device
+   
+    # Attempt to connect and retrieve initial features
+    connection_successful = await try_connect(controller)
+
+    if not connection_successful:
+        _LOGGER.error("Failed to establish initial connection or retrieve required features.")
+        # If setup fails, cancel the listener task as it's no longer needed
+        if controller.listen_task and not controller.listen_task.done():
+            controller.listen_task.cancel()
+            try:
+                await controller.listen_task
+            except asyncio.CancelledError:
+                _LOGGER.debug("Listener task was cancelled during failed setup.")
+        return False
+
+    # Retrieve MAC address, HW and SW versions for device registration
+    # These calls should now use the _pending_requests mechanism and return results
+    mac_address_response = await controller.get_feature("network.macaddress")
+    hw_version_response = await controller.get_feature("system.modeltype")
+    sw_version_response = await controller.get_feature("system.version")
+
+ #   mac_address = mac_address_response.get("value") if mac_address_response else None
+    mac_address = mac_address_response if mac_address_response else None
+    sony_hwversion = hw_version_response if hw_version_response else None
+    sony_swversion = sw_version_response if sw_version_response else None
+
+    # Store these in hass.data for use by platforms
     hass.data[DOMAIN]["mac_address"] = mac_address
-    hass.data[DOMAIN]["sony_hwversion"] = sony_hwversion
+    hass.data[DOMAIN]["sony_hwversion"] = MODEL_MAP.get(sony_hwversion, "STR-ZAxx00ES")
     hass.data[DOMAIN]["sony_swversion"] = sony_swversion
-    hass.data[DOMAIN]["connection_monitor"] = hass.loop.create_task(
-        check_connection_and_reconnect(controller)
+
+    _LOGGER.debug(
+        "Retrieved Device Info - MAC: %s, HW: %s, SW: %s",
+        mac_address,
+        sony_hwversion,
+        sony_swversion,
     )
 
-    # Forward the setup to the media_player platform, passing the device info
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if mac_address:
+        # Register the device using the MAC address
+        device_registry = dr.async_get(hass)
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, mac_address)},
+            manufacturer="Sony",
+            model=MODEL_MAP.get(sony_hwversion, "Sony CISIP2 Receiver"),
+            name=entry.title,
+            sw_version=sony_swversion,
+            hw_version=sony_hwversion,
+        )
+        hass.data[DOMAIN]["device"] = device
+    else:
+        _LOGGER.warning("Could not retrieve MAC address. Device will not be registered.")
+        # Decide if this should block setup. For now, we allow it but log a warning.
 
+    # Start a background task to periodically check connection health (optional but recommended)
+    async def connection_monitor_task():
+        while True:
+            await asyncio.sleep(CONNECTION_CHECK_INTERVAL)
+            if not controller.reader or not controller.writer:
+                _LOGGER.warning("Connection lost. Attempting to reconnect...")
+                try:
+                    await controller.connect()
+                    # If reconnected, restart listener if it's not running
+                    if controller.listen_task is None or controller.listen_task.done():
+                        controller.listen_task = hass.loop.create_task(controller._read_loop())
+                        _LOGGER.info("Re-started listening for incoming messages task after reconnect.")
+
+                except ConnectionError:
+                    _LOGGER.error("Failed to re-establish connection to Sony CISIP2.")
+                except Exception as e:
+                    _LOGGER.error("Unexpected error during connection monitor: %s", e)
+
+    hass.data[DOMAIN]["connection_monitor"] = hass.loop.create_task(
+        connection_monitor_task()
+    )
+
+    # Forward the setup to all platforms
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
 
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Sony CISIP2 config entry."""
-    # Retrieve the controller instance
+    _LOGGER.debug("Unloading Sony CISIP2 integration.")
     controller = hass.data[DOMAIN].get("controller")
 
-    # Cancel the connection monitoring task if it exists
     if "connection_monitor" in hass.data[DOMAIN]:
         hass.data[DOMAIN]["connection_monitor"].cancel()
         try:
-            # Await the task to ensure it finishes cancelling before proceeding
             await hass.data[DOMAIN]["connection_monitor"]
         except asyncio.CancelledError:
             _LOGGER.debug("Connection monitor task was cancelled during unload.")
         hass.data[DOMAIN].pop("connection_monitor")
 
-    # Ensure the controller's close method is called to clean up its listen_task
     if controller:
         await controller.close()
-        _LOGGER.debug("SonyCISIP2 controller closed during unload.") # Add this debug log
+        _LOGGER.debug("SonyCISIP2 controller closed during unload.")
 
-    # Forward the unload to all registered platforms
-    # Use PLATFORMS for a cleaner unload of all associated entities
-    unload_successful = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_successful = await hass.config_entries.async_unload_platforms(
+        entry, PLATFORMS
+    )
 
-    # Clean up other data stored in hass.data for this domain
     domain_data = hass.data[DOMAIN]
     domain_data.pop("controller", None)
     domain_data.pop("mac_address", None)
     domain_data.pop("sony_hwversion", None)
     domain_data.pop("sony_swversion", None)
+    domain_data.pop("device", None) # Also remove device
 
-    # You might want to remove the entire domain entry if it's empty, e.g.:
     if not domain_data:
         hass.data.pop(DOMAIN)
 
+    _LOGGER.debug("Sony CISIP2 integration unloaded successfully: %s", unload_successful)
     return unload_successful

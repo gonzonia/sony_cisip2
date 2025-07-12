@@ -500,6 +500,7 @@ commands_dict = {
         "max_number": 100000.0,
         "step": None,
         "set": "Y",
+        "set": "Y",
         "get": "Y",
         "notify": "N",
         "description": "Center Distance",

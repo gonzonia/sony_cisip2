@@ -81,30 +81,45 @@ SOUND_MODE_MAP = {
 class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     """Sony CIS-IP2 Media Player Entity."""
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        controller,
-        mac_address,
-        zone,
-        sony_hwversion,
-        sony_swversion,
-    ) -> None:
+       def __init__(self, hass, controller, mac_address: str, zone: str, hw_version: str, sw_version: str, device) -> None:
         """Initialize the SonyCISIP2MediaPlayer."""
         self._hass = hass
         self._controller = controller
+        self._zone = zone  # Add a zone attribute
         self._mac_address = mac_address
         self._sony_hwversion = sony_hwversion
         self._sony_swversion = sony_swversion
         self._state = None
-        self._zone = zone  # Add a zone attribute
+        self._volume_level = None
+        self._is_volume_muted = False
+        self._mute = None
+        self._volume = None
+        self._volumedisplay_mode = "step"  # Default to 'step' until updated
         self._source = None
+        self._source_list = []
         self._sound_mode = None
+        self._sound_modes = []
         self._mute = None
         self._volume = None
         self._volumedisplay_mode = "step"  # Default to 'step' until updated
         self._hdmi_out = None
 
+         # Link this entity to the main device created in __init__.py
+        self._attr_device_info = DeviceInfo(
+            identifiers=device.identifiers, # Use the identifiers from the passed device object
+            name=device.name,
+            manufacturer=device.manufacturer,
+            model=device.model,
+            sw_version=device.sw_version,
+            # No need for via_device or connections here if linking to an existing device by identifiers
+        )
+      
+        self._attr_name = f"Sony Receiver {zone.capitalize()}"
+        self._attr_unique_id = f"{mac_address.replace(':', '')}_{zone}"
+
+        self._attr_supported_features = SUPPORTED_FEATURES
+        self._attr_device_class = MediaPlayerDeviceClass.RECEIVER
+        
         # Initialize logger
         self.logger = logging.getLogger(__name__)
 
@@ -194,8 +209,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                 self._volumestep = await self._controller.get_feature(
                     f"{feature_prefix}volumestep"
                 )
-                self._sound_mode = await self._controller.get_feature(
-                    "audio.soundfield"
+                self._sound_mode = await self._controller.get_feature(f"{self._source}.soundfield"
                 )
                 mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
 
@@ -217,6 +231,9 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
 
                 _LOGGER.debug(
                     "Initial state for %s.mute' is: %s ", self._zone, mute_state
+                )
+                _LOGGER.debug(
+                    "Initial state for %s.mute' is: %s ", self._sound_mode, _sound_mode
                 )
                 _LOGGER.debug(
                     "Initial state for %s.volumestep' is: %s",
@@ -439,7 +456,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             "hdmi_out": self._hdmi_out,
         }
 
-async def async_setup_platform(
+'''async def async_setup_platform(
     hass: HomeAssistant, config, async_add_entities, discovery_info=None
 ) -> None:
     """Set up the Sony CISIP2 media player platform."""
@@ -459,22 +476,22 @@ async def async_setup_platform(
         )
         entities.append(player)
 
-    async_add_entities(entities)
+    async_add_entities(entities)'''
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> None:
     """Set up Sony CISIP2 media player based on a config entry."""
 
-    zone = entry.data.get("zone", "main")
-
     controller = hass.data[DOMAIN]["controller"]
     mac_address = hass.data[DOMAIN]["mac_address"]  # Use the MAC address from hass.data
     sony_hwversion = hass.data[DOMAIN]["sony_hwversion"]
     sony_swversion = hass.data[DOMAIN]["sony_swversion"]
+    device = hass.data[DOMAIN]["device"] # <-- Retrieve the device object from hass.data
+
     entities = []
     for zone in ZONES:
         player = SonyCISIP2MediaPlayer(
-            hass, controller, mac_address, zone, sony_hwversion, sony_swversion
+            hass, controller, mac_address, zone, sony_hwversion, sony_swversion, device # <-- Pass the device object
         )
         entities.append(player)
 
