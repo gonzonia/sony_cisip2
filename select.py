@@ -4,6 +4,7 @@ import logging
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import DeviceInfo
 
 from .const import DOMAIN
 
@@ -16,6 +17,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry, async_add_entitie
     device = hass.data[DOMAIN].get("device")
     mac_address = hass.data[DOMAIN].get("mac_address")
 
+    # Now 'device' is mandatory for proper linking
     if not all((controller, device, mac_address)):
         _LOGGER.error("Controller, device, or MAC address not found. Cannot set up select entity.")
         return
@@ -37,10 +39,15 @@ class SonyHdmiOutputSelect(SelectEntity):
         # Ensure a clean, unique ID from the MAC address
         self._attr_unique_id = f"{mac_address.replace(':', '')}_hdmi_output"
         # Link this entity to the parent device
-        self._attr_device_info = {
-            "identifiers": device.identifiers,
-        }
-
+        self._attr_device_info = DeviceInfo(
+            identifiers=device.identifiers, # Use the identifiers from the passed device object
+            name=device.name,
+            manufacturer=device.manufacturer,
+            model=device.model,
+            sw_version=device.sw_version,
+            # No need for via_device or connections here if linking to an existing device by identifiers
+        )
+        
     @property
     def current_option(self) -> str | None:
         """Return the currently selected option."""
