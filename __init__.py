@@ -19,10 +19,10 @@ CONNECTION_CHECK_INTERVAL = 60
 PLATFORMS = ["media_player", "select"]
 
 MODEL_MAP = {
-    "STR-AZ1000ES": "Z10",
-    "STR-ZA1100ES": "Z11",
-    "STR-ZA2100ES": "Z21",
-    "STR-ZA3100ES": "Z31",
+    "Z10": "STR-AZ1000ES",
+    "Z11": "STR-ZA1100ES",
+    "Z21": "STR-ZA2100ES",
+    "Z31": "STR-ZA3100ES",
 }
 
 # Configuration schema for the 'configuration.yaml' entry
@@ -165,14 +165,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if mac_address:
         # Register the device using the MAC address
         device_registry = dr.async_get(hass)
+
         device = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             connections={(dr.CONNECTION_NETWORK_MAC, mac_address)},
             manufacturer="Sony",
-            model=MODEL_MAP.get(sony_hwversion, "Sony CISIP2 Receiver"),
+            model=sony_hwversion,
             name=entry.title,
             sw_version=sony_swversion,
-            hw_version=sony_hwversion,
         )
         hass.data[DOMAIN]["device"] = device
     else:

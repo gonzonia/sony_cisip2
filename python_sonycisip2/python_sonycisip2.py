@@ -4,7 +4,8 @@ import asyncio
 from asyncio import Queue, Semaphore
 import json
 import logging
-import uuid
+# No uuid import needed as IDs are not sent with SET commands
+
 from typing import Any
 
 # Importing required modules (no socket import needed explicitly as asyncio handles it)
@@ -34,12 +35,12 @@ class SonyCISIP2:
         self.writer = None
         self.logger = logging.getLogger(__name__)
         self.response_queue = Queue() # Not actively used for request-response, but kept if needed
-        self._pending_requests: dict[str, asyncio.Future] = {}  # For 'set' requests with IDs
-        self._get_feature_futures: dict[str, asyncio.Future] = {} # For 'get' requests without IDs, mapped by feature_name
+        # _pending_set_requests is removed as SET commands will not send an ID
+        self._pending_get_requests: dict[str, asyncio.Future] = {} # For 'get' requests, mapped by feature_name (no ID in request, but feature in result)
+        self._pending_set_result_future: asyncio.Future | None = None # For the *next* immediate SET result (ACK/ERR)
         self.listen_task = None
         self.notification_callbacks = []  # Changed to a list for multiple callbacks
 
-    # In the SonyCISIP2 class, update the 'connect' method:
     async def connect(self):
         """Asynchronously establish a TCP socket connection to the Sony receiver."""
         try:
@@ -62,6 +63,10 @@ class SonyCISIP2:
                 self.host, self.port
             )
             _LOGGER.debug("Connection established to %s:%d", self.host, self.port)
+
+            # Start the read loop if not already running
+            if self.listen_task is None or self.listen_task.done():
+                self.listen_task = self.loop.create_task(self._read_loop())
 
         except ConnectionRefusedError:
             _LOGGER.error(
@@ -106,7 +111,6 @@ class SonyCISIP2:
                 _LOGGER.debug("Received raw: %s", message_str) # Log raw received string for debugging
 
                 # Handle concatenated JSON objects
-                # Split by '}{' and reconstruct valid JSON strings
                 json_strings = []
                 if '}{' in message_str:
                     parts = message_str.split('}{')
@@ -121,16 +125,15 @@ class SonyCISIP2:
                     json_strings.append(message_str)
 
                 for json_s in json_strings:
-                    if not json_s: # Skip empty strings that might result from splitting
+                    if not json_s:
                         continue
                     try:
                         message_dict = json.loads(json_s)
-                        _LOGGER.debug("Parsed message: %s", message_dict) # Log parsed dictionary
+                        _LOGGER.debug("Parsed message: %s", message_dict)
                         await self._process_incoming_message(message_dict)
                     except json.JSONDecodeError as e:
                         _LOGGER.error("Error decoding JSON from received message: %s - Data: %s", e, json_s)
-                        # Log the problematic string for further analysis
-                        continue # Skip this message if it's not valid JSON and continue listening
+                        continue
 
             except asyncio.TimeoutError:
                 _LOGGER.debug("No data received from read within timeout in _read_loop.")
@@ -142,37 +145,19 @@ class SonyCISIP2:
                 _LOGGER.error("Error in _read_loop: %s", e)
                 break
 
-    # ... (rest of your class methods remain the same for now) ...
-
-    async def _process_incoming_message(self, message: dict): # Changed type hint from str to dict
+    async def _process_incoming_message(self, message: dict):
         """Process an incoming JSON message from the receiver."""
         try:
-            # The 'message' parameter is already a parsed dictionary,
-            # so there's no need to call json.loads() here again.
-            parsed_message = message # Assign message directly to parsed_message
+            parsed_message = message
 
             message_id = parsed_message.get("id")
             message_type = parsed_message.get("type")
-            feature_name = parsed_message.get("feature") # Extract feature name for 'get' responses
+            feature_name = parsed_message.get("feature")
 
             if message_type == RESULT:
-                if message_id and message_id in self._pending_requests: # Handle 'set' responses with ID
-                    future = self._pending_requests.pop(message_id)
-                    if not future.done():
-                        future.set_result(parsed_message)
-                        _LOGGER.debug(
-                            "Resolved pending 'set' request for ID %s with result: %s",
-                            message_id,
-                            parsed_message,
-                        )
-                    else:
-                        _LOGGER.warning(
-                            "Future for ID %s was already done, ignoring duplicate 'set' result.",
-                            message_id,
-                            parsed_message,
-                        )
-                elif not message_id and feature_name and feature_name in self._get_feature_futures: # Handle 'get' responses without ID
-                    future = self._get_feature_futures.pop(feature_name)
+                # Handle 'get' responses (these have no 'id' in the request, but a 'feature' in the result)
+                if not message_id and feature_name and feature_name in self._pending_get_requests:
+                    future = self._pending_get_requests.pop(feature_name)
                     if not future.done():
                         future.set_result(parsed_message)
                         _LOGGER.debug(
@@ -186,25 +171,29 @@ class SonyCISIP2:
                             feature_name,
                             parsed_message,
                         )
+                # Handle 'set' responses (these have no 'id' or 'feature' in the result, typically 'ACK' or 'ERR')
+                elif not message_id and not feature_name and self._pending_set_result_future and not self._pending_set_result_future.done():
+                    self._pending_set_result_future.set_result(parsed_message)
+                    self._pending_set_result_future = None # Clear the future after it's set
+                    _LOGGER.debug("Resolved pending 'set' result: %s", parsed_message)
                 else:
                     _LOGGER.warning("Received result message without matching pending request: %s", parsed_message)
             elif message_type == NOTIFY:
-                # Handle notification messages (e.g., state changes)
                 _LOGGER.debug("Received notification: %s", parsed_message)
                 await self.handle_notification(parsed_message)
             else:
                 _LOGGER.warning("Received unhandled message type or format: %s", parsed_message)
-        # Removed json.JSONDecodeError block as json.loads() is no longer called here
         except Exception as e:
             _LOGGER.error("Error processing incoming message %s: %s", message, e)
 
-    async def get_feature(self, feature_name: str, timeout: float = 10.0): # Reverted to 10.0
+    async def get_feature(self, feature_name: str, timeout: float = 10.0):
         """Asynchronously get a feature from the receiver."""
         _LOGGER.debug("Requesting feature: %s", feature_name)
+        # 'get' commands explicitly do not include an 'id'.
         command = {"type": GET, "feature": feature_name}
         try:
             future = self.loop.create_future()
-            self._get_feature_futures[feature_name] = future
+            self._pending_get_requests[feature_name] = future
 
             await self.send_command(command)
 
@@ -214,39 +203,52 @@ class SonyCISIP2:
             return response.get("value")
         except asyncio.TimeoutError:
             _LOGGER.error("Timeout waiting for response for feature: %s after %s seconds", feature_name, timeout)
-            if feature_name in self._get_feature_futures:
-                self._get_feature_futures.pop(feature_name)
+            if feature_name in self._pending_get_requests:
+                self._pending_get_requests.pop(feature_name)
             raise ConnectionError(f"Timeout waiting for response for {feature_name}")
         except Exception as e:
             _LOGGER.error("Error getting feature %s: %s", feature_name, e)
-            if feature_name in self._get_feature_futures:
-                self._get_feature_futures.pop(feature_name)
+            if feature_name in self._pending_get_requests:
+                self._pending_get_requests.pop(feature_name)
             raise
 
-
-
     async def set_feature(self, feature_name: str, value: Any, timeout: int = 10) -> dict | None:
-        """Asynchronously send a 'set' command for a specific feature and wait for its response."""
-        command_id = str(uuid.uuid4()) # Keep ID for 'set' requests
-        _LOGGER.debug("Setting feature: %s to %s with ID: %s", feature_name, value, command_id)
+        """Asynchronously send a 'set' command for a specific feature and wait for its immediate ACK/ERR response."""
+        _LOGGER.debug("Setting feature: %s to %s", feature_name, value)
 
-        command = {"type": SET, "feature": feature_name, "id": command_id, "value": value}
+        # Ensure only one set command is pending an immediate result at a time.
+        if self._pending_set_result_future and not self._pending_set_result_future.done():
+            _LOGGER.warning("Another set command is already pending a result. This might lead to unexpected behavior if commands are sent too rapidly.")
+            # Depending on protocol, you might want to raise an error here or cancel the previous future.
+            # For simplicity, we'll proceed, but be aware of potential race conditions if multiple sets are issued.
+
+        # Create a future to wait for the immediate ACK/ERR result for this set command
         future = self.loop.create_future()
-        self._pending_requests[command_id] = future # Store future with generated ID for 'set'
+        self._pending_set_result_future = future
+
+        # 'set' commands will not include an 'id' as per clarification.
+        command = {"type": SET, "feature": feature_name, "value": value}
 
         try:
             await self.send_command(command)
-            return await asyncio.wait_for(future, timeout)
+            # Wait for the ACK/ERR response ({"type":"result","value":"ACK"} or {"type":"result","value":"ERR"})
+            result = await asyncio.wait_for(future, timeout)
+            return result
         except asyncio.TimeoutError:
             _LOGGER.error(
-                "Timeout waiting for response for setting feature: %s (ID: %s) after %d seconds",
+                "Timeout waiting for ACK/ERR response for setting feature: %s after %d seconds",
                 feature_name,
-                command_id,
                 timeout,
             )
             return None
+        except Exception as e:
+            _LOGGER.error("Error setting feature %s: %s", feature_name, e)
+            raise # Re-raise the exception if sending the command failed
         finally:
-            self._pending_requests.pop(command_id, None)
+            # Clean up the future if it's still assigned to this command (e.g., if timeout occurred)
+            # This check prevents clearing a future that has already been set by a new command.
+            if self._pending_set_result_future is future:
+                self._pending_set_result_future = None
 
 
     async def send_command(self, command: dict):
@@ -302,7 +304,6 @@ class SonyCISIP2:
 # This utility function appears unused in the current integration logic, but kept for completeness
 def replace_command_placeholders(command_str):
     """Replaces placeholders in the command string with actual values from the variables dictionary."""
-    # Assuming variables_dict is defined elsewhere or imported
     from .variables import variables_dict
     for placeholder, value in variables_dict.items():
         command_str = command_str.replace(f"{{{placeholder}}}", value)

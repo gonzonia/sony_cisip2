@@ -39,6 +39,10 @@ class SonyHdmiOutputSelect(SelectEntity):
         # Ensure a clean, unique ID from the MAC address
         self._attr_unique_id = f"{mac_address.replace(':', '')}_hdmi_output"
         # Link this entity to the parent device
+        
+        _LOGGER.debug(
+        "Select __init__ Device Identifier: %s, Device Name: %s",device.identifiers,device.name,
+         )
         self._attr_device_info = DeviceInfo(
             identifiers=device.identifiers, # Use the identifiers from the passed device object
             name=device.name,

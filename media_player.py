@@ -9,7 +9,9 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util.unit_conversion import VolumeConverter as volume_util
+
 
 from .const import DOMAIN
 
@@ -81,14 +83,14 @@ SOUND_MODE_MAP = {
 class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     """Sony CIS-IP2 Media Player Entity."""
 
-       def __init__(self, hass, controller, mac_address: str, zone: str, hw_version: str, sw_version: str, device) -> None:
+    def __init__(self, hass, controller, mac_address: str, zone: str, hw_version: str, sw_version: str, device) -> None:
         """Initialize the SonyCISIP2MediaPlayer."""
         self._hass = hass
         self._controller = controller
         self._zone = zone  # Add a zone attribute
         self._mac_address = mac_address
-        self._sony_hwversion = sony_hwversion
-        self._sony_swversion = sony_swversion
+        self._sony_hwversion = hw_version
+        self._sony_swversion = sw_version
         self._state = None
         self._volume_level = None
         self._is_volume_muted = False
@@ -103,7 +105,16 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         self._volume = None
         self._volumedisplay_mode = "step"  # Default to 'step' until updated
         self._hdmi_out = None
-
+        self._attr_icon = "mdi:audio-video"
+        self._attr_name = f"Sony Receiver {zone.capitalize()}"
+        self._attr_unique_id = f"{mac_address.replace(':', '')}_{zone}"
+        self._attr_supported_features = SUPPORTED_FEATURES
+        self._attr_device_class = MediaPlayerDeviceClass.RECEIVER
+        
+        _LOGGER.debug(
+        "Media Player __init__ Device Identifier: %s, Device Name: %s",device.identifiers,device.name,
+         )
+        
          # Link this entity to the main device created in __init__.py
         self._attr_device_info = DeviceInfo(
             identifiers=device.identifiers, # Use the identifiers from the passed device object
@@ -111,17 +122,12 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             manufacturer=device.manufacturer,
             model=device.model,
             sw_version=device.sw_version,
-            # No need for via_device or connections here if linking to an existing device by identifiers
         )
-      
-        self._attr_name = f"Sony Receiver {zone.capitalize()}"
-        self._attr_unique_id = f"{mac_address.replace(':', '')}_{zone}"
-
-        self._attr_supported_features = SUPPORTED_FEATURES
-        self._attr_device_class = MediaPlayerDeviceClass.RECEIVER
-        
+              
         # Initialize logger
         self.logger = logging.getLogger(__name__)
+        
+      
 
     # Properties to set default name and entity_id from mac address
     @property
@@ -491,7 +497,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> N
     entities = []
     for zone in ZONES:
         player = SonyCISIP2MediaPlayer(
-            hass, controller, mac_address, zone, sony_hwversion, sony_swversion, device # <-- Pass the device object
+            hass, controller, mac_address, zone, sony_hwversion, sony_swversion, device
         )
         entities.append(player)
 
