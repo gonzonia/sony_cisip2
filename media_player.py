@@ -19,15 +19,19 @@ _LOGGER = logging.getLogger(__name__)
 ZONES = ["main", "zone2", "zone3"]
 
 
-SUPPORTED_FEATURES = (
+# Define the base supported features that all zones might have
+BASE_SUPPORTED_FEATURES = (
     MediaPlayerEntityFeature.TURN_ON
     | MediaPlayerEntityFeature.TURN_OFF
     | MediaPlayerEntityFeature.SELECT_SOURCE
-    | MediaPlayerEntityFeature.SELECT_SOUND_MODE
     | MediaPlayerEntityFeature.VOLUME_MUTE
     | MediaPlayerEntityFeature.VOLUME_SET
     | MediaPlayerEntityFeature.VOLUME_STEP
 )
+
+# Features specifically for the main zone (including sound mode)
+MAIN_ZONE_SUPPORTED_FEATURES = BASE_SUPPORTED_FEATURES | MediaPlayerEntityFeature.SELECT_SOUND_MODE
+
 
 # Source mappings that handle multiple receiver source keys
 SOURCE_MAPPINGS = {
@@ -130,7 +134,13 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         self._attr_icon = "mdi:audio-video"
         self._attr_name = f"Sony Receiver {zone.capitalize()}"
         self._attr_unique_id = f"{mac_address.replace(':', '')}_{zone}"
-        self._attr_supported_features = SUPPORTED_FEATURES
+        
+        # Conditional supported features based on zone
+        if self._zone == "main":
+            self._attr_supported_features = MAIN_ZONE_SUPPORTED_FEATURES
+        else:
+            self._attr_supported_features = BASE_SUPPORTED_FEATURES
+            
         self._attr_device_class = MediaPlayerDeviceClass.RECEIVER
         
         _LOGGER.debug(
@@ -214,10 +224,12 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                     f"{feature_prefix}volumestep"
                 )
                 
-                self._sound_mode = await self._controller.get_feature("audio.soundfield")
-                _LOGGER.debug(
+                if self._zone == "main":
+                    self._sound_mode = await self._controller.get_feature("audio.soundfield")
+                    _LOGGER.debug(
                         "Initial sound_mode is: %s", self._sound_mode
-                    )
+                        )
+                        
                 mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
 
                 # Update rest of the states based on retrieved values.
@@ -239,9 +251,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                 _LOGGER.debug(
                     "Initial state for %s.mute' is: %s ", self._zone, mute_state
                 )
-                _LOGGER.debug(
-                    "Initial sound mode is: %s ", self._sound_mode
-                )
+              
                 _LOGGER.debug(
                     "Initial state for %s.volumestep' is: %s",
                     self._zone,
@@ -481,8 +491,9 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
 
     @property
     def supported_features(self):
-        return SUPPORTED_FEATURES
-
+         # This property is now dynamic based on the zone set in __init__
+        return self._attr_supported_features
+        
     @property
     def extra_state_attributes(self):
         return {
