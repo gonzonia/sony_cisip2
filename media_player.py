@@ -210,23 +210,14 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                 _LOGGER.debug(
                     "Retrieved source for zone %s: %s", self._zone, self._source
                 )
-                input_options = await self._controller.get_feature(f"{feature_prefix}input.options")
-                if isinstance(input_options, list):
-                    self._source_list = input_options
-                
-                _LOGGER.debug(
-                    "Retrieved input options for zone %s", self._zone
-                )
-               
                 self._volumestep = await self._controller.get_feature(
                     f"{feature_prefix}volumestep"
                 )
                 
-                available_modes = await self._controller.get_feature("audio.soundfield.options")
-                if isinstance(available_modes, list):
-                    self._sound_modes = available_modes
-                    self._sound_mode = await self._controller.get_feature("audio.soundfield")
-                
+                self._sound_mode = await self._controller.get_feature("audio.soundfield")
+                _LOGGER.debug(
+                        "Initial sound_mode is: %s", self._sound_mode
+                    )
                 mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
 
                 # Update rest of the states based on retrieved values.
@@ -291,7 +282,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         # Check if the feature starts with the zone prefix.
         if feature.startswith(zone_prefix):
             feature_key = feature.replace(zone_prefix, "")
-
+            _LOGGER.debug("Mapping &s in %s zone to: %s", feature_key, self._zone, value)
             # Map the feature key to the correct attribute of the entity
             if feature_key == "power":
                 self._state = "on" if value == "on" else "off"
@@ -301,10 +292,6 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                 self._mute = value == "on"
             elif feature == "audio.soundfield":
                 self._sound_mode = value
-            elif feature == "audio.soundfield.options":
-                self._sound_modes = value
-            elif feature == f"{feature_prefix}input.options":
-                self._source_list = value
             elif feature_key == "volumestep":
                 self._volume = int(value) / 100  # Convert to percentage
             # After processing, update the state in Home Assistant.
@@ -367,7 +354,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         try:
             variable_key = f"{self._zone}.input" if self._zone != "main" else "main.input"
             raw_options = variables_dict.get(variable_key, {}).get("options", [])
-            _LOGGER.debug("Zone %s source list - raw_options: %s", self._zone, raw_options)
+            #_LOGGER.debug("Zone %s source list - raw_options: %s", self._zone, raw_options)
             return [opt["name"] for opt in raw_options]
         except Exception as e:
             _LOGGER.error("Error building source list for %s: %s", self._zone, e)
@@ -376,25 +363,54 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     @property
     def sound_mode(self) -> str | None:
         """Return the currently active sound mode."""
-        try:
-            if not self._sound_mode:
-                _LOGGER.debug("Sound mode not found for zone: %s", self._zone)
-                return None
-            raw_modes = variables_dict.get("audio.soundfield", {}).get("options", [])
-            for mode in raw_modes:
-                if mode.get("value") == self._sound_mode:
-                    _LOGGER.debug("Sound mode found for zone: %s, %s", self._zone, mode.get("value"))
-                    return mode.get("name")
-            return self._sound_mode  # fallback if not found
-        except Exception as e:
-            _LOGGER.error("Error setting sound mode %s", e)
+        if not self._sound_mode:
+            _LOGGER.debug("Sound mode not set for zone %s. Current value: %s", self._zone, self._sound_mode)
+            return None
+
+        # Access the options directly from the variables_dict for 'audio.soundfield'
+        # This ensures we are always looking up against the defined options
+        raw_options = variables_dict.get("audio.soundfield", {}).get("options", [])
+
+        # Iterate through the defined options to find a match for the raw sound mode value
+        for option in raw_options:
+            if option.get("value") == self._sound_mode:
+                _LOGGER.debug(
+                    "Found matching sound mode: raw='%s', friendly='%s' for zone: %s",
+                    self._sound_mode,
+                    option.get("name"),
+                    self._zone
+                )
+                return option.get("name")
+        
+        # If no direct match is found in variables_dict, try to map from SOUND_MODE_MAP
+        # This acts as a secondary fallback if the direct lookup fails,
+        # useful if _sound_mode comes in a different format than variables_dict expects
+        if self._sound_mode in REVERSE_SOUND_MODE_MAP:
+            friendly_name = REVERSE_SOUND_MODE_MAP[self._sound_mode]
+            _LOGGER.debug(
+                "Mapped sound mode from REVERSE_SOUND_MODE_MAP: raw='%s', friendly='%s' for zone: %s",
+                self._sound_mode,
+                friendly_name,
+                self._zone
+            )
+            return friendly_name
+
+        # If no mapping is found through either method, log a warning and return None
+        _LOGGER.warning(
+            "No friendly name found for raw sound mode '%s' for zone %s. "
+            "This might indicate an unmapped sound mode in 'variables_dict' or 'SOUND_MODE_MAP', "
+            "or an unexpected value from the receiver.",
+            self._sound_mode,
+            self._zone
+        )
+        return "none" # Explicitly return None if no match is found
             
     @property
     def sound_mode_list(self) -> list[str]:
         """Return the list of supported sound modes."""
         try:
             raw_modes = variables_dict.get("audio.soundfield", {}).get("options", [])
-            _LOGGER.debug("Zone %s sound mode list - raw_modes: %s", self._zone, raw_modes)
+            #_LOGGER.debug("Zone %s sound mode list - raw_modes: %s", self._zone, raw_modes)
             return sorted([mode["name"] for mode in raw_modes if "name" in mode])
         except Exception as e:
             _LOGGER.error("Error in setting up sound mode list: %s", e)
@@ -471,7 +487,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     def extra_state_attributes(self):
         return {
             "zone": self._zone,
-            "sound_mode": self._sound_mode,
+            "sound_mode": self.sound_mode,
             "input": self._source,
             "volume": self._volume,
             "mute": self._mute,

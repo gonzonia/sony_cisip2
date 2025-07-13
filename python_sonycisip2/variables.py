@@ -131,7 +131,7 @@ variables_dict = {
         "options": [
             {"name": "2Ch Stereo", "value": "2ch"},
             {"name": "Analog Direct", "value": "direct"},
-            {"name": "Auto Format Detect", "value": "afd"},
+            {"name": "Auto Format Decoding", "value": "afd"},
             {"name": "Multi Stereo", "value": "multi"},
             {"name": "HD-D.C.S.", "value": "hddcs"},
             {"name": "Pro Logic II Movie", "value": "pl2"},
