@@ -147,29 +147,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     def device_class(self) -> MediaPlayerDeviceClass:
         """Return the device class of the media player."""
         return MediaPlayerDeviceClass.RECEIVER
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        """Return device information about this Sony CISIP2 receiver."""
-        # Use the consistent naming convention for the device name
-        mac_for_id = (
-            self._mac_address.replace(":", "").lower() if self._mac_address else None
-        )
-        sony_hwversion = self._sony_hwversion if self._sony_hwversion else None
-        sony_swversion = self._sony_swversion if self._sony_swversion else "Unknown"
-        sony_hwversion = MODEL_MAP.get(sony_hwversion, "STR-ZAxx00ES")
-        unique_name = f"Sony Receiver {mac_for_id}"
-        return {
-            "identifiers": {(DOMAIN, mac_for_id)}
-            if mac_for_id
-            else {(DOMAIN, self._controller.host)},
-            "name": unique_name,
-            "manufacturer": "Sony",
-            "model": sony_hwversion,
-            "sw_version": sony_swversion,
-            # "via_device": (DOMAIN, self._hass.data[DOMAIN]["device"].id),
-        }
-
+   
     @property
     def unique_id(self) -> str:
         """Return a unique ID for the media player."""
