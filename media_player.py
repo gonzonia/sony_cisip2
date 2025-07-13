@@ -11,9 +11,8 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util.unit_conversion import VolumeConverter as volume_util
-
-
 from .const import DOMAIN
+from .python_sonycisip2.variables import variables_dict
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,13 +70,39 @@ MODEL_MAP = {
 }
 
 SOUND_MODE_MAP = {
-    "2ch Stereo": "2ch",
+    "2Ch Stereo": "2ch",
     "Analog Direct": "direct",
-    "Auto Format Decode": "afd",
-    "Multi-Channel Stereo": "multi",
-    "Dolby Surround": "dolby",
-    "DTS Neural:X": "neuralx",
+    "A.F.D. Auto": "afd",
+    "Multi Stereo": "multi",
+    "HD-D.C.S.": "hddcs",
+    "Pro Logic II Movie": "pl2",
+    "Pro Logic II Movie - Alternate": "pl2_movie",
+    "Pro Logic IIx Movie": "pl2x",
+    "Pro Logic IIx Movie - Alternate": "pl2x_movie",
+    "Neo6 Cinema": "neo6",
+    "Neo6 Cinema - Alternate": "neo6_movie",
+    "Pro Logic II Music": "pl2_music",
+    "Pro Logic IIx Music": "pl2x_music",
+    "Neo6 Music": "neo6_music",
+    "Jazz Club": "jazz",
+    "Live Concert": "live",
+    "Live Concert - Alternate": "concert",
+    "Stadium": "stadium",
+    "Sports": "sports",
+    "Hall A": "hall_a",
+    "Hall B": "hall_b",
+    "Hall C": "hall_c",
+    "Headphone 2-Channel": "headphone_2ch",
+    "Headphone Direct": "headphone_direct",
+    "Portable Audio": "portable_audio",
+    "Audio Enhancer": "audio_enhancer",
+    "Dolby Surround": "dolby_surround",
+    "Neural X": "neural_x",
+    "Front Surround": "front_surround",
+    "No Soundfield Preset": "none",
 }
+
+REVERSE_SOUND_MODE_MAP = {v: k for k, v in SOUND_MODE_MAP.items()}
 
 
 class SonyCISIP2MediaPlayer(MediaPlayerEntity):
@@ -94,9 +119,6 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         self._state = None
         self._volume_level = None
         self._is_volume_muted = False
-        self._mute = None
-        self._volume = None
-        self._volumedisplay_mode = "step"  # Default to 'step' until updated
         self._source = None
         self._source_list = []
         self._sound_mode = None
@@ -184,17 +206,27 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             )
             if power_state == "on":
                 self._state = "on"
-                self._source = await self._controller.get_feature(
-                    f"{feature_prefix}input"
-                )
+                self._source = await self._controller.get_feature(f"{feature_prefix}input")
                 _LOGGER.debug(
                     "Retrieved source for zone %s: %s", self._zone, self._source
                 )
+                input_options = await self._controller.get_feature(f"{feature_prefix}input.options")
+                if isinstance(input_options, list):
+                    self._source_list = input_options
+                
+                _LOGGER.debug(
+                    "Retrieved input options for zone %s", self._zone
+                )
+               
                 self._volumestep = await self._controller.get_feature(
                     f"{feature_prefix}volumestep"
                 )
-                self._sound_mode = await self._controller.get_feature(f"{self._source}.soundfield"
-                )
+                
+                available_modes = await self._controller.get_feature("audio.soundfield.options")
+                if isinstance(available_modes, list):
+                    self._sound_modes = available_modes
+                    self._sound_mode = await self._controller.get_feature("audio.soundfield")
+                
                 mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
 
                 # Update rest of the states based on retrieved values.
@@ -217,7 +249,7 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                     "Initial state for %s.mute' is: %s ", self._zone, mute_state
                 )
                 _LOGGER.debug(
-                    "Initial state for %s.mute' is: %s ", self._sound_mode, _sound_mode
+                    "Initial sound mode is: %s ", self._sound_mode
                 )
                 _LOGGER.debug(
                     "Initial state for %s.volumestep' is: %s",
@@ -267,9 +299,14 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
                 self._source = value
             elif feature_key == "mute":
                 self._mute = value == "on"
+            elif feature == "audio.soundfield":
+                self._sound_mode = value
+            elif feature == "audio.soundfield.options":
+                self._sound_modes = value
+            elif feature == f"{feature_prefix}input.options":
+                self._source_list = value
             elif feature_key == "volumestep":
                 self._volume = int(value) / 100  # Convert to percentage
-
             # After processing, update the state in Home Assistant.
             self.async_write_ha_state()
             _LOGGER.debug("Updated %s zone state to: %s", self._zone, self._state)
@@ -326,94 +363,95 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
 
     @property
     def source_list(self) -> list[str]:
-        """Return the list of available input sources."""
-        # Adjust source list based on zone
-        if self._zone in ["zone2", "zone3"]:
-            return ["MAIN SOURCE", *sorted(set(SOURCE_MAPPINGS.values()))]
-        return sorted(set(SOURCE_MAPPINGS.values()))
+        """Return the list of available input sources for the current zone."""
+        try:
+            variable_key = f"{self._zone}.input" if self._zone != "main" else "main.input"
+            raw_options = variables_dict.get(variable_key, {}).get("options", [])
+            _LOGGER.debug("Zone %s source list - raw_options: %s", self._zone, raw_options)
+            return [opt["name"] for opt in raw_options]
+        except Exception as e:
+            _LOGGER.error("Error building source list for %s: %s", self._zone, e)
+            return []
 
     @property
-    def sound_mode(self) -> str | Any | None:
-        """Return the current sound mode."""
-        if self._sound_mode is None:
-            return None
-        for readable, command in SOUND_MODE_MAP.items():
-            if command == self._sound_mode:
-                return readable
-        return self._sound_mode  # If not found in the mapping, return the raw source
-
+    def sound_mode(self) -> str | None:
+        """Return the currently active sound mode."""
+        try:
+            if not self._sound_mode:
+                _LOGGER.debug("Sound mode not found for zone: %s", self._zone)
+                return None
+            raw_modes = variables_dict.get("audio.soundfield", {}).get("options", [])
+            for mode in raw_modes:
+                if mode.get("value") == self._sound_mode:
+                    _LOGGER.debug("Sound mode found for zone: %s, %s", self._zone, mode.get("value"))
+                    return mode.get("name")
+            return self._sound_mode  # fallback if not found
+        except Exception as e:
+            _LOGGER.error("Error setting sound mode %s", e)
+            
     @property
     def sound_mode_list(self) -> list[str]:
-        """Return the list of available sound modes."""
-        return sorted(set(SOUND_MODE_MAP.keys()))
+        """Return the list of supported sound modes."""
+        try:
+            raw_modes = variables_dict.get("audio.soundfield", {}).get("options", [])
+            _LOGGER.debug("Zone %s sound mode list - raw_modes: %s", self._zone, raw_modes)
+            return sorted([mode["name"] for mode in raw_modes if "name" in mode])
+        except Exception as e:
+            _LOGGER.error("Error in setting up sound mode list: %s", e)
+            return []
 
-    async def async_select_sound_mode(self, sound_mode) -> None:
+
+
+    async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Set the sound mode of the media player."""
-        command_value = SOUND_MODE_MAP.get(sound_mode)
-        if command_value is None:
-            # Handle the error: the sound_mode is not recognized
-            _LOGGER.error("Unsupported sound mode: %s", sound_mode)
+        raw_modes = variables_dict.get("audio.soundfield", {}).get("options", [])
+        selected = next((opt for opt in raw_modes if opt["name"] == sound_mode), None)
+
+        if not selected:
+            _LOGGER.error("Unsupported sound mode selected: %s", sound_mode)
             return
 
-        # Use the command to set the sound mode
+        command_value = selected["value"]
+
         try:
             await self._controller.set_feature("audio.soundfield", command_value)
+            _LOGGER.debug("Set sound mode to %s (command: %s)", sound_mode, command_value)
         except Exception as e:
-            _LOGGER.error("Error setting sound mode: %s", e)
-            # Handle any exceptions, possibly re-throwing them or logging them as needed
+            _LOGGER.error("Error setting sound mode '%s': %s", sound_mode, e)
 
     @property
     def source(self) -> str | None:
-        """Return the current input source from the mapping or raw if not mapped."""
-        if self._source is None:
-            return None  # If source is None, return None without trying to map it
-        # Check for 'source' and return 'MAIN SOURCE' if it matches
-        if self._source == "source":
-            return "MAIN SOURCE"
-
-        # Use the cleaned-up mapping to convert the source command to a human-readable source name
-        # Handling multiple receiver source keys mapping to a single Home Assistant source value
-        for command, readable in SOURCE_MAPPINGS.items():
-            if command == self._source:
-                return readable
-        return self._source  # If not found in the mapping, return the raw source
+        """Return the current source in friendly name format."""
+        if not self._source:
+            return None
+        variable_key = f"{self._zone}.input" if self._zone != "main" else "main.input"
+        raw_options = variables_dict.get(variable_key, {}).get("options", [])
+        for option in raw_options:
+            if option.get("value") == self._source:
+                return option.get("name")
+        return self._source  # fallback
 
     async def async_select_source(self, source: str) -> None:
-        """Select the input source."""
-        _LOGGER.debug(
-            "async_select_source called for zone %s with source: %s", self._zone, source
-        )
+        """Set the input source."""
+        _LOGGER.debug("async_select_source called for zone %s with source: %s", self._zone, source)
+
+        variable_key = f"{self._zone}.input" if self._zone != "main" else "main.input"
+        raw_options = variables_dict.get(variable_key, {}).get("options", [])
+
+        # Look up command value based on selected friendly name
+        selected = next((opt for opt in raw_options if opt["name"] == source), None)
+        if not selected:
+            _LOGGER.error("Unknown source '%s' selected for zone %s", source, self._zone)
+            return
+
+        command_value = selected["value"]
         feature_prefix = f"{self._zone}." if self._zone != "main" else "main."
-        command_value = None
 
-        if source == "MAIN SOURCE" and self._zone in ["zone2", "zone3"]:
-            command_value = await self._controller.get_feature("main.input")
-            _LOGGER.debug(
-                "Source 'MAIN SOURCE' selected, setting %sinput' to follow the main zone",
-                feature_prefix,
-            )
-        else:
-            for readable, command in REVERSE_SOURCE_MAPPINGS.items():
-                if source == readable:
-                    command_value = command
-                    _LOGGER.debug(
-                        "Setting source %s for %s to command value %s",
-                        source,
-                        self._zone,
-                        command_value,
-                    )
-                    break
-
-        if command_value:
-            result = await self._controller.set_feature(
-                f"{feature_prefix}input", command_value
-            )
-            _LOGGER.debug("Source set result: %s", result)
-            _LOGGER.debug(
-                "Command %sinput': %s' sent to receiver", feature_prefix, command_value
-            )
-        else:
-            _LOGGER.error("Unknown source %s selected for %s zone", source, self._zone)
+        try:
+            result = await self._controller.set_feature(f"{feature_prefix}input", command_value)
+            _LOGGER.debug("Set source to %s for %s zone. Result: %s", command_value, self._zone, result)
+        except Exception as e:
+            _LOGGER.error("Failed to set source for %s zone: %s", self._zone, e)
 
     @property
     def is_volume_muted(self) -> bool | None:
