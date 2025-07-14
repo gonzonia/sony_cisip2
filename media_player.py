@@ -35,8 +35,7 @@ MAIN_ZONE_SUPPORTED_FEATURES = BASE_SUPPORTED_FEATURES | MediaPlayerEntityFeatur
 
 class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     """Sony CIS-IP2 Media Player Entity."""
-
-    def __init__(self, hass, controller, mac_address: str, zone: str, hw_version: str, sw_version: str, device, name: str) -> None:
+    def __init__(self, hass, controller, mac_address: str, zone: str, hw_version: str, sw_version: str, device) -> None:
         """Initialize the SonyCISIP2MediaPlayer."""
         self._hass = hass
         self._controller = controller
@@ -57,8 +56,12 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         # This will hold the mapping of raw source value to its friendly name (default or custom)
         self._source_name_mapping = {}
 
-        self._attr_icon = "mdi:audio-video"
-        self._attr_name = name
+    
+         # Add more robust logging to see what's being passed
+        _LOGGER.debug(
+            "Setting Entity Name to: '%s - %s'", device.model, zone.capitalize()
+        )
+        self._attr_name = f"{device.model} - {zone.capitalize()}"
         self._attr_unique_id = f"{mac_address.replace(':', '')}_{zone}"
         
         # Conditional supported features based on zone
@@ -69,11 +72,13 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             
         self._attr_device_class = MediaPlayerDeviceClass.RECEIVER
         
+       # Add more robust logging to see what's being passed
         _LOGGER.debug(
-            "Media Player __init__ Device Identifier: %s, Device Name: %s", device.identifiers, device.name,
+            "Media Player __init__ - Zone: %s, Entity Name (self._attr_name): '%s', "
+            "DeviceInfo Name (device.name): '%s', DeviceInfo Model (device.model): '%s'",
+            self._zone, self._attr_name, device.name, device.model
         )
         
-        # Link this entity to the main device
         self._attr_device_info = DeviceInfo(
             identifiers=device.identifiers,
             name=device.name,
@@ -87,7 +92,10 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     @property
     def icon(self) -> str:
         """Return the icon to use in the frontend."""
-        return "mdi:audio-video"
+        if self._state == "on":
+            return "mdi:audio-video"
+        else:
+            return "mdi:audio-video-off"
 
     @property
     def device_class(self) -> MediaPlayerDeviceClass:
@@ -133,21 +141,23 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
             )
             if power_state == "on":
                 self._state = "on"
-                self._source = await self._controller.get_feature(f"{feature_prefix}input")
-                volumestep = await self._controller.get_feature(f"{feature_prefix}volumestep")
-                mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
-                self._mute = mute_state == "on"
-
-                if isinstance(volumestep, (int, float)):
-                    self._volume = volumestep / 100
-                else:
-                    self._volume = None
-
-                if self._zone == "main":
-                    self._sound_mode = await self._controller.get_feature("audio.soundfield")
-                    self._hdmi_out = await self._controller.get_feature("hdmi.out")
             else:
                 self._state = "off"
+            
+            self._source = await self._controller.get_feature(f"{feature_prefix}input")
+            volumestep = await self._controller.get_feature(f"{feature_prefix}volumestep")
+            mute_state = await self._controller.get_feature(f"{feature_prefix}mute")
+            self._mute = mute_state == "on"
+
+            if isinstance(volumestep, (int, float)):
+                self._volume = volumestep / 100
+            else:
+                self._volume = None
+
+            if self._zone == "main":
+                self._sound_mode = await self._controller.get_feature("audio.soundfield")
+                self._hdmi_out = await self._controller.get_feature("hdmi.out")
+            
         except Exception as e:
             _LOGGER.error(
                 "Error retrieving initial states for '%s' zone: %s", self._zone, e
@@ -219,13 +229,15 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
     async def async_turn_on(self) -> None:
         """Turn On."""
         feature_prefix = f"{self._zone}." if self._zone != "main" else "main."
+        self._attr_icon = "mdi:audio-video"
         await self._controller.set_feature(f"{feature_prefix}power", "on")
-
+        
     async def async_turn_off(self) -> None:
         """Turn Off."""
         feature_prefix = f"{self._zone}." if self._zone != "main" else "main."
+        self._attr_icon = "mdi:audio-video-off"
         await self._controller.set_feature(f"{feature_prefix}power", "off")
-
+        
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute."""
         feature_prefix = f"{self._zone}." if self._zone != "main" else "main."
@@ -268,6 +280,10 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         if not self._source:
             return None
         # Get the friendly name from our mapping, falling back to the raw value if not found
+        _LOGGER.debug(
+            "Retrieving source %s",
+            self._source
+        )
         return self._source_name_mapping.get(self._source, self._source)
 
     async def async_select_source(self, source: str) -> None:
@@ -302,6 +318,8 @@ class SonyCISIP2MediaPlayer(MediaPlayerEntity):
         """Return the currently active sound mode."""
         if not self._sound_mode:
             return None
+        
+        
         # Find the friendly name for the raw sound_mode value
         raw_options = variables_dict.get("audio.soundfield", {}).get("options", [])
         for option in raw_options:
@@ -351,12 +369,13 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> N
     sony_hwversion = hass.data[DOMAIN]["sony_hwversion"]
     sony_swversion = hass.data[DOMAIN]["sony_swversion"]
     device = hass.data[DOMAIN]["device"]
-
+ 
+    
     # Retrieve user-defined names from the config entry, with sensible defaults.
-    zone_names = {
-        zone: entry.data.get(f"name_{zone}", f"Sony Receiver {zone.capitalize()}")
-        for zone in ZONES
-    }
+    #zone_names = {
+    #    zone: entry.data.get(f"name_{zone}", f"{model} - {zone.capitalize()}")
+    #    for zone in ZONES
+    #}
 
     entities = []
     for zone in ZONES:
@@ -367,9 +386,9 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> N
             zone,
             sony_hwversion,
             sony_swversion,
-            device,
-            zone_names[zone],
+            device
         )
+        
         entities.append(player)
-
+      
     async_add_entities(entities)

@@ -15,7 +15,7 @@
                     "port": "Port (default: 33336)"
                 },
                 "description": "Please enter the IP address and port of your Sony receiver.",
-                "title": "Connect to Sony CISIP2"
+                "title": "Connect to Sony STR-AZxx00ES"
             }
         }
     },
@@ -23,7 +23,7 @@
         "step": {
             "options_1": {
                 "description": "Configure additional settings for your Sony receiver.",
-                "title": "Sony CISIP2 Options"
+                "title": "Sony STR-AZxx00ES Options"
             }
         }
     }
