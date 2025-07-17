@@ -1,4 +1,4 @@
-# sony_cisip2
+# Sony STR-AZXX00ES AVR Integration
 Home Assistant Integration using Sony's CIS-IP2 to communicate with a Sony STR-AZXX00ES AVR. (based on work by @Zimmra, and made with help from AI).
 
 It may work with other models but I have tested with a STR-AZ1000ES. 
